@@ -1,313 +1,391 @@
-# Terraform Implementation of AWS 3-Tier Architecture
-## Day-wise Learning Notes – Part 1
+# Three-Tier Architecture on AWS using Terraform
 
-### 1. Project Overview
+## 1. Project Overview
 
-The objective of this task is to understand and implement a basic AWS 3-Tier Architecture using Terraform (Infrastructure as Code).
+This project focuses on designing and defining a **Three-Tier Architecture on AWS using Terraform (Infrastructure as Code)**.
 
 The architecture separates the application into three logical layers:
 
-1. **Presentation Layer:** Handles incoming user requests.
-2. **Application Layer:** Processes application logic.
-3. **Database Layer:** Stores application data.
+1. **Presentation Tier:** Handles incoming user requests through an Application Load Balancer (ALB).
+2. **Application Tier:** Runs application servers on EC2 instances inside private subnets.
+3. **Database Tier:** Stores application data using Amazon RDS MySQL in private database subnets.
 
-Terraform is used to define AWS infrastructure through configuration files instead of creating every resource manually from the AWS Console.
+Terraform is used to define AWS infrastructure through reusable and declarative configuration files.
 
-**Important:** This stage focuses on writing and validating Terraform configuration. AWS resources have not been deployed using `terraform apply`.
+## 2. Technologies and AWS Services Used
 
----
+- **Terraform:** Infrastructure as Code (IaC).
+- **Amazon VPC:** Provides an isolated network environment.
+- **Public and Private Subnets:** Separate resources according to their roles.
+- **Internet Gateway (IGW):** Enables internet connectivity for public subnets.
+- **NAT Gateway:** Allows resources in private application subnets to access the internet outbound.
+- **Route Tables:** Control network traffic routing.
+- **Security Groups:** Control inbound and outbound traffic.
+- **Application Load Balancer (ALB):** Distributes incoming HTTP requests.
+- **Target Group:** Registers EC2 instances and performs health checks.
+- **Amazon EC2:** Provides application server instances.
+- **Amazon RDS MySQL:** Provides a managed relational database.
+- **AMI Data Source:** Retrieves the latest matching Amazon Linux 2023 AMI.
 
-### 2. VPC (Virtual Private Cloud)
+## 3. Architecture Design
 
-A VPC is a logically isolated virtual network in AWS where we can launch resources such as EC2 instances, subnets, and databases.
+The architecture uses one VPC with six subnets distributed across two Availability Zones.
 
-It provides control over:
-- IP address ranges
-- Subnets
-- Route tables
-- Network connectivity
-- Network security
+### VPC Configuration
 
-**VPC CIDR Block:**
+- VPC CIDR: `10.0.0.0/16`
+- AWS Region: `ap-south-1` (Mumbai)
+- Availability Zones: `ap-south-1a` and `ap-south-1b`
 
-`10.0.0.0/16`
+### Subnet Configuration
 
-This CIDR block defines the available private IP address range for our VPC.
-
-**Terraform Resource:**
-
-```hcl
-resource "aws_vpc" "main" {
-  cidr_block = "10.0.0.0/16"
-
-  enable_dns_support   = true
-  enable_dns_hostnames = true
-
-  tags = {
-    Name        = "three-tier-vpc"
-    Environment = "Learning"
-    ManagedBy   = "Terraform"
-  }
-}
-```
-
-**Important Concepts:**
-- `aws_vpc` is the Terraform resource type.
-- `main` is the local resource name.
-- `cidr_block` defines the IP address range.
-- DNS support enables DNS resolution inside the VPC.
-- DNS hostnames enables DNS hostnames for supported instances.
-
----
-
-### 3. Subnets
-
-A subnet is a smaller IP address range created inside a VPC.
-
-We cannot create a subnet independently without associating it with a VPC.
-
-Our architecture uses six subnets across two Availability Zones in the Mumbai region.
-
-| Subnet | CIDR Block | Availability Zone | Type |
+| Tier | Subnet | CIDR Block | Availability Zone |
 |---|---|---|---|
-| Public Subnet A | 10.0.1.0/24 | ap-south-1a | Public |
-| Public Subnet B | 10.0.2.0/24 | ap-south-1b | Public |
-| App Subnet A | 10.0.11.0/24 | ap-south-1a | Private |
-| App Subnet B | 10.0.12.0/24 | ap-south-1b | Private |
-| DB Subnet A | 10.0.21.0/24 | ap-south-1a | Private |
-| DB Subnet B | 10.0.22.0/24 | ap-south-1b | Private |
+| Public | Public A | 10.0.1.0/24 | ap-south-1a |
+| Public | Public B | 10.0.2.0/24 | ap-south-1b |
+| Application | App A | 10.0.11.0/24 | ap-south-1a |
+| Application | App B | 10.0.12.0/24 | ap-south-1b |
+| Database | DB A | 10.0.21.0/24 | ap-south-1a |
+| Database | DB B | 10.0.22.0/24 | ap-south-1b |
 
-**Why do we create two subnets for each tier?**
+### Network Architecture
 
-Using multiple Availability Zones helps improve availability and supports resilient architecture.
+- Public subnets contain the internet-facing Application Load Balancer and NAT Gateway.
+- Application subnets contain EC2 instances and do not assign public IP addresses.
+- Database subnets are private and contain the RDS subnet group.
+- Two Availability Zones provide subnet-level distribution across separate zones.
 
-**Public Subnets:**
-- Intended for internet-facing resources such as an Application Load Balancer.
-- Configured with automatic public IP assignment.
+## 4. Network Configuration
 
-**Application Private Subnets:**
-- Intended for backend EC2 instances.
-- Do not automatically assign public IP addresses.
-- Backend instances are not directly exposed to the internet.
+### Virtual Private Cloud (VPC)
 
-**Database Private Subnets:**
-- Intended for RDS database instances.
-- Do not automatically assign public IP addresses.
-- Keep database resources isolated from direct public internet access.
+Created an isolated VPC with CIDR block `10.0.0.0/16`.
 
-**Terraform Example:**
+Enabled DNS support and DNS hostnames to support DNS-based communication within the VPC.
 
-```hcl
-resource "aws_subnet" "public_a" {
-  vpc_id                  = aws_vpc.main.id
-  cidr_block              = "10.0.1.0/24"
-  availability_zone       = "ap-south-1a"
-  map_public_ip_on_launch = true
+### Internet Gateway
 
-  tags = {
-    Name = "public-subnet-a"
-    Tier = "Public"
-  }
-}
-```
+Created an Internet Gateway and attached it to the VPC.
 
-**Important:** `map_public_ip_on_launch = true` only controls automatic public IP assignment. A subnet is considered public when its associated route table provides a route to an Internet Gateway. Actual internet connectivity also depends on the resource's IP configuration and security rules.
+The public route table uses the Internet Gateway as its default route to enable internet connectivity for public subnet resources.
 
----
+### Route Tables
 
-### 4. Internet Gateway (IGW)
+Created three route tables:
 
-An Internet Gateway is an AWS networking component attached to a VPC that enables communication between the VPC and the internet.
+**1. Public Route Table**
+- Added a default route `0.0.0.0/0` pointing to the Internet Gateway.
+- Associated it with Public Subnet A and Public Subnet B.
 
-It is required for public subnet resources to communicate with the internet using appropriate public IP addressing and routing.
+**2. Application Route Table**
+- Added a default route `0.0.0.0/0` pointing to the NAT Gateway.
+- Associated it with App Subnet A and App Subnet B.
+- Allows private application instances to initiate outbound internet connections.
 
-**Terraform Resource:**
+**3. Database Route Table**
+- Associated it with DB Subnet A and DB Subnet B.
+- No default internet route was added.
+- Database subnets retain the automatic local VPC route for internal communication.
 
-```hcl
-resource "aws_internet_gateway" "igw" {
-  vpc_id = aws_vpc.main.id
+### NAT Gateway
 
-  tags = {
-    Name = "three-tier-igw"
-  }
-}
-```
+Created:
+- One Elastic IP.
+- One NAT Gateway in Public Subnet A.
 
-**Key Points:**
-- An Internet Gateway is attached to a VPC.
-- It enables internet connectivity when routing and IP requirements are satisfied.
-- It is used by public subnet resources.
-- Creating an Internet Gateway alone does not make a subnet public; route table configuration is also required.
+The NAT Gateway allows EC2 instances in private application subnets to initiate outbound internet connections without requiring public IP addresses.
 
----
+## 5. Security Configuration
 
-### 5. Route Tables
+Created three Security Groups to control traffic between architecture layers.
 
-A route table contains rules that determine where network traffic should be directed.
+### ALB Security Group
 
-Each subnet is associated with a route table. A subnet without an explicit association uses the VPC's main route table.
+- Inbound: Allows HTTP traffic on port `80` from `0.0.0.0/0`.
+- Outbound: Allows all outbound traffic.
 
-**Why do we need Route Tables?**
+### Application Security Group
 
-They determine how traffic travels between:
-- Resources inside the VPC
-- The internet
-- Other network destinations
+- Inbound: Allows traffic on port `8080` only from the ALB Security Group.
+- Outbound: Allows all outbound traffic.
 
-#### Public Route Table
+### Database Security Group
 
-The public route table contains a default route to the Internet Gateway.
+- Inbound: Allows MySQL traffic on port `3306` only from the Application Security Group.
+- Outbound: Allows all outbound traffic.
 
-```hcl
-resource "aws_route_table" "public_rt" {
-  vpc_id = aws_vpc.main.id
+This configuration restricts direct public access to application servers and the database.
 
-  route {
-    cidr_block = "0.0.0.0/0"
-    gateway_id = aws_internet_gateway.igw.id
-  }
+## 6. Application Load Balancer Configuration
 
-  tags = {
-    Name = "public-route-table"
-  }
-}
-```
+Created an internet-facing Application Load Balancer.
 
-The route `0.0.0.0/0` represents all IPv4 destinations not covered by a more specific route.
+Configuration:
+- Type: Application Load Balancer.
+- Scheme: Internet-facing.
+- Listener Port: `80`.
+- Subnets: Public Subnet A and Public Subnet B.
+- Security Group: ALB Security Group.
 
-#### Route Table Association
+The ALB receives incoming HTTP requests and forwards them to the registered application instances through its Target Group.
 
-Creating a route table does not automatically associate it with a subnet.
+## 7. Target Group Configuration
 
-We use `aws_route_table_association` to explicitly connect a route table with a subnet.
+Created a Target Group for the application EC2 instances.
 
-```hcl
-resource "aws_route_table_association" "public_a_association" {
-  subnet_id      = aws_subnet.public_a.id
-  route_table_id = aws_route_table.public_rt.id
-}
-```
+Configuration:
+- Protocol: HTTP.
+- Port: `8080`.
+- Target Type: Instance.
+- Health Check Path: `/`.
+- Success Matcher: `200`.
+- Health Check Interval: `30` seconds.
+- Healthy Threshold: `2`.
+- Unhealthy Threshold: `2`.
 
-The same public route table can be associated with both public subnets.
+Registered both application EC2 instances with the Target Group using Target Group Attachments.
 
-#### Private Route Tables
+The ALB forwards traffic to targets that pass health checks.
 
-We create separate private route tables for the Application and Database tiers.
+**Note:** The application must be running and responding successfully on port 8080 for the targets to become healthy. The health-check path may need adjustment according to the actual application.
 
-- App Route Table: Associated with App Subnet A and B.
-- DB Route Table: Associated with DB Subnet A and B.
+## 8. Application Tier – EC2 Instances
 
-By default, these private route tables do not have a direct internet route to an Internet Gateway or NAT Gateway.
+Created two Amazon EC2 instances in separate private application subnets.
 
-The VPC's local route still allows communication between resources inside the VPC, subject to security rules.
-
----
-
-### 6. NAT Gateway (Network Address Translation Gateway)
-
-A NAT Gateway allows resources in private subnets to initiate outbound connections to the internet without being directly accessible from the internet.
-
-**Example:**
-
-Suppose a backend EC2 instance is running in a private subnet and needs to download Linux updates or application packages.
-
-The instance does not have a public IP address and should not be directly exposed to the internet.
-
-A NAT Gateway allows this outbound internet communication.
-
-#### NAT Gateway Working Flow
-
-1. A private EC2 instance sends an outbound request.
-2. The request reaches the private subnet's route table.
-3. The route table forwards the request to the NAT Gateway.
-4. The NAT Gateway translates the private source IP to its public Elastic IP.
-5. The request travels through the Internet Gateway to the internet.
-6. The response returns through the NAT Gateway to the original private instance.
-
-#### NAT Gateway Placement
-
-- NAT Gateway is created in a public subnet.
-- It is assigned an Elastic IP.
-- Its public subnet must have a route to the Internet Gateway.
-- The private subnet's route table points outbound internet traffic to the NAT Gateway.
-
-**Example Route:**
-
-`0.0.0.0/0 → NAT Gateway`
-
-#### Internet Gateway vs NAT Gateway
-
-| Internet Gateway | NAT Gateway |
+| Configuration | Value |
 |---|---|
-| Provides internet connectivity to a VPC | Enables private subnet resources to initiate outbound internet connections |
-| Attached to the VPC | Created in a public subnet |
-| Used in public subnet routing | Used as a target in private subnet routing |
-| Supports internet communication for appropriately configured public resources | Does not allow unsolicited inbound internet connections to private instances |
+| Instance 1 | App A |
+| Instance 2 | App B |
+| AMI | Amazon Linux 2023 |
+| Instance Type | t3.micro |
+| App Subnets | Private |
+| Public IP | Disabled |
+| Security Group | Application Security Group |
+| Application Port | 8080 |
 
-**Cost Consideration:**
+Used a Terraform AMI data source to dynamically retrieve the latest matching Amazon Linux 2023 AMI.
 
-NAT Gateway is a paid AWS service. It has hourly and data processing charges. For this learning project, we are understanding its functionality without deploying it.
+Both EC2 instances are registered with the ALB Target Group.
 
----
+## 9. Database Tier – Amazon RDS MySQL
 
-### 7. Architecture Flow
+Created an Amazon RDS MySQL database configuration.
 
-The intended architecture is:
+### DB Subnet Group
+
+Created a DB Subnet Group containing:
+- DB Subnet A.
+- DB Subnet B.
+
+This provides RDS with subnets across two Availability Zones.
+
+### RDS Configuration
+
+| Configuration | Value |
+|---|---|
+| Database Engine | MySQL |
+| Instance Class | db.t3.micro |
+| Allocated Storage | 20 GB |
+| Storage Type | gp3 |
+| Database Name | appdb |
+| Master Username | dbadmin |
+| Publicly Accessible | No |
+| Storage Encryption | Enabled |
+| Security Group | Database Security Group |
+
+The database is placed in private subnets and allows MySQL connections only from the Application Security Group.
+
+The database password is managed through a sensitive Terraform input variable.
+
+## 10. Complete Request Flow
+
+The expected request flow is:
+
+1. A user sends an HTTP request through a browser.
+2. The request reaches the internet-facing Application Load Balancer.
+3. The ALB Listener receives the request on port 80.
+4. The Listener forwards the request to the configured Target Group.
+5. The Target Group selects a healthy EC2 application instance.
+6. The EC2 instance processes the application request.
+7. If database access is required, the application connects to RDS MySQL on port 3306.
+8. RDS returns the requested data to the application.
+9. The application sends the response back through the ALB to the user.
+
+### Request Flow Diagram
+
+User / Browser
+      |
+      v
+Internet Gateway
+      |
+      v
+Application Load Balancer (Public Subnets)
+      |
+      v
+ALB Listener (Port 80)
+      |
+      v
+Target Group (Port 8080)
+      |
+      v
+EC2 Application Servers
+(Private App Subnets)
+      |
+      v
+RDS MySQL Database
+(Private DB Subnets)
+      |
+      v
+Application Response
+      |
+      v
+ALB
+      |
+      v
+User / Browser
+
+## 11. Terraform Project Structure
 
 ```text
-                    INTERNET
-                       |
-                Internet Gateway
-                       |
-                 Public Subnets
-                 /             \
-          Public A           Public B
-                 \             /
-              Application Load Balancer
-                       |
-              Private App Subnets
-                 /             \
-             App A             App B
-                 \             /
-              Private DB Subnets
-                 /             \
-              DB A              DB B
-                       |
-                    RDS
+terraform-three-tier/
+│
+├── provider.tf
+├── variables.tf
+├── vpc.tf
+├── subnets.tf
+├── internet-gateway.tf
+├── route-tables.tf
+├── nat-gateway.tf
+├── security-groups.tf
+├── alb.tf
+├── target-group.tf
+├── listener.tf
+├── ami.tf
+├── ec2.tf
+├── target-group-attachment.tf
+├── db-subnet-group.tf
+├── rds.tf
+├── outputs.tf
+│
+└── README.md
 ```
 
-For private application instances that need outbound internet access, a NAT Gateway can be added in a public subnet and configured in the App Route Table.
+### File Responsibilities
 
----
-
-### 8. Terraform Concepts Learned
-
-| Concept | Explanation |
+| File | Responsibility |
 |---|---|
-| Resource | Defines an infrastructure object to be managed by Terraform |
-| Resource Type | Specifies the kind of resource, e.g. `aws_subnet` |
-| Local Name | Name used to reference a resource in Terraform configuration |
-| Resource Reference | Accesses attributes of another resource, e.g. `aws_vpc.main.id` |
-| CIDR Block | Defines an IP address range |
-| Tags | Metadata used to identify and organize AWS resources |
-| Route Table | Controls network traffic destinations |
-| Route Table Association | Connects a subnet to a route table |
-| Availability Zone | A separate location within an AWS Region |
+| provider.tf | AWS provider configuration and region |
+| variables.tf | Input variable declarations |
+| vpc.tf | Creates the VPC |
+| subnets.tf | Creates six public and private subnets |
+| internet-gateway.tf | Creates and attaches Internet Gateway |
+| route-tables.tf | Creates route tables, routes and subnet associations |
+| nat-gateway.tf | Creates Elastic IP and NAT Gateway |
+| security-groups.tf | Configures ALB, App and DB security groups |
+| alb.tf | Creates Application Load Balancer |
+| target-group.tf | Creates the application Target Group |
+| listener.tf | Configures the ALB HTTP listener |
+| ami.tf | Retrieves the Amazon Linux 2023 AMI |
+| ec2.tf | Creates two application EC2 instances |
+| target-group-attachment.tf | Registers EC2 instances with Target Group |
+| db-subnet-group.tf | Creates the RDS DB Subnet Group |
+| rds.tf | Defines the RDS MySQL instance |
+| outputs.tf | Displays important infrastructure outputs |
 
----
+## 12. Terraform Commands Used
 
-### 9. Terraform Commands Practiced
+The following Terraform commands are used to format, validate, plan and manage the infrastructure.
 
-Run these commands in the VS Code terminal from the Terraform project directory.
+```powershell
+terraform init
+```
+Initializes the Terraform working directory and downloads the required provider.
+
+```powershell
+terraform fmt
+```
+Formats Terraform configuration files.
+
+```powershell
+terraform validate
+```
+Checks whether the Terraform configuration is syntactically and structurally valid.
+
+```powershell
+terraform plan
+```
+Previews the infrastructure changes Terraform intends to make.
+
+```powershell
+terraform apply
+```
+Creates or updates the infrastructure after reviewing and approving the execution plan.
+
+```powershell
+terraform destroy
+```
+Destroys infrastructure managed by the Terraform configuration and state.
+
+## 13. Security and Best Practices
+
+- Used separate public and private subnets for network isolation.
+- Kept application EC2 instances without public IP addresses.
+- Kept the RDS database private.
+- Restricted application traffic to the ALB Security Group.
+- Restricted database access to the Application Security Group.
+- Enabled RDS storage encryption.
+- Used a sensitive Terraform variable for the database password.
+- Used Terraform outputs to expose useful infrastructure information.
+- Used an AMI data source instead of hardcoding an AMI ID.
+
+**Important:** Terraform's `sensitive = true` hides a variable's value in normal CLI output, but does not encrypt it in the Terraform state file. State files and credentials must be protected and must not be committed to GitHub.
+
+## 14. Deployment Status
+
+The Terraform configuration was formatted and validated successfully using:
 
 ```powershell
 terraform fmt
 terraform validate
 ```
 
-- `terraform fmt`: Formats Terraform configuration files.
-- `terraform validate`: Checks the syntax and internal consistency of Terraform configuration.
+The Terraform plan identified 27 resources to add before the planning process encountered an IAM permission error related to `ec2:DescribeImages`.
 
-**Note:** `terraform validate` does not deploy AWS resources.
+The required read permission needs to be configured for the IAM user before the plan can complete successfully.
+
+**Current status:**
+- Terraform configuration files created.
+- Three-tier network architecture defined.
+- ALB, Target Group and Listener configurations defined.
+- EC2 and RDS configurations defined.
+- Formatting completed successfully.
+- Terraform validation successful.
+- Deployment not yet performed.
+
+The infrastructure is currently defined as Terraform code; successful deployment and runtime verification are still pending.
+
+**Note:** The EC2 configuration does not currently install or start a Spring Boot application. Application deployment, database connectivity configuration and successful ALB health checks must be completed separately.
+
+## 15. Cost Considerations
+
+AWS resources defined in this project may incur charges when deployed.
+
+Important cost-sensitive resources include:
+- NAT Gateway and data processing.
+- Application Load Balancer.
+- EC2 instances.
+- RDS database instance and storage.
+- Public IPv4 addresses and data transfer.
+
+Always review the Terraform plan and estimated AWS costs before applying the configuration. Use `terraform destroy` when the learning environment is no longer required, and verify that billable resources have been removed.
 
 ---
+
+## Conclusion
+
+This project demonstrates how to design a secure and modular three-tier architecture on AWS using Terraform.
+
+It covers VPC networking, subnet design, Internet Gateway, NAT Gateway, route tables, security groups, load balancing, EC2 application servers and an RDS MySQL database.
+
+The project provides practical experience with Infrastructure as Code, cloud networking, resource dependencies, traffic management and basic AWS security principles.
